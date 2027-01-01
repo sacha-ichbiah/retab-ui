@@ -283,7 +283,7 @@ type ParameterizedHeader = {
 function parseParameterizedHeader(raw: string): ParameterizedHeader {
   const [first, ...rest] = splitOutsideQuotes(raw, ";");
   const params: Record<string, string> = {};
-  const continuations = new Map<string, Map<number, string>>();
+  const continuations = new Map<string, Map<number, Rfc2231Section>>();
 
   for (const segment of rest) {
     const equals = segment.indexOf("=");
@@ -303,15 +303,14 @@ function parseParameterizedHeader(raw: string): ParameterizedHeader {
         sections = new Map();
         continuations.set(baseName, sections);
       }
-      sections.set(
-        index,
-        extended && index === 0 ? decodeRfc2231Value(value) : decodePercents(value, extended != null),
-      );
+      sections.set(index, { value, extended: extended != null });
       continue;
     }
 
     if (rawName.endsWith("*")) {
-      params[rawName.slice(0, -1)] = decodeRfc2231Value(value);
+      params[rawName.slice(0, -1)] = decodeRfc2231Sections([
+        { value, extended: true },
+      ]);
       continue;
     }
 
@@ -320,21 +319,40 @@ function parseParameterizedHeader(raw: string): ParameterizedHeader {
 
   for (const [name, sections] of continuations) {
     const ordered = [...sections.entries()].sort((a, b) => a[0] - b[0]);
-    params[name] = ordered.map(([, section]) => section).join("");
+    params[name] = decodeRfc2231Sections(ordered.map(([, section]) => section));
   }
 
   return { value: (first ?? "").trim().toLowerCase(), params };
 }
 
-function decodeRfc2231Value(value: string) {
-  const match = value.match(/^([^']*)'[^']*'([\s\S]*)$/);
-  if (!match) return decodePercents(value, true);
-  const [, charset, encoded] = match;
-  return decodePercentsWithCharset(encoded, charset || "utf-8");
-}
+type Rfc2231Section = {
+  value: string;
+  extended: boolean;
+};
 
-function decodePercents(value: string, extended: boolean) {
-  return extended ? decodePercentsWithCharset(value, "utf-8") : value;
+/**
+ * Only the first section names the charset, and a character may be split
+ * between sections, so adjacent encoded sections are decoded together.
+ */
+function decodeRfc2231Sections([first, ...rest]: readonly Rfc2231Section[]) {
+  const match = first.extended
+    ? first.value.match(/^([^']*)'[^']*'([\s\S]*)$/)
+    : null;
+  const charset = match?.[1] || "utf-8";
+  let text = "";
+  let encoded = "";
+  for (const { value, extended } of [
+    { ...first, value: match?.[2] ?? first.value },
+    ...rest,
+  ]) {
+    if (extended) {
+      encoded += value;
+      continue;
+    }
+    text += decodePercentsWithCharset(encoded, charset) + value;
+    encoded = "";
+  }
+  return text + decodePercentsWithCharset(encoded, charset);
 }
 
 function decodePercentsWithCharset(value: string, charset: string) {

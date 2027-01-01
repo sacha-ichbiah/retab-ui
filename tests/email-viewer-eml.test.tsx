@@ -143,6 +143,39 @@ describe("parseEmlMessage", () => {
     }
   });
 
+  it.each([
+    [
+      "a charset other than UTF-8",
+      [
+        "filename*0*=iso-8859-1''Facture%20d%E9cembre%20",
+        "filename*1*=soci%E9t%E9%20g%E9n%E9rale.pdf",
+      ],
+      "Facture décembre société générale.pdf",
+    ],
+    [
+      "a character split between two sections",
+      ["filename*0*=UTF-8''Facture%20d%C3", "filename*1*=%A9cembre.pdf"],
+      "Facture décembre.pdf",
+    ],
+    [
+      "a section without percent encoding",
+      ["filename*0*=UTF-8''d%C3%A9", 'filename*1="cembre 100%25.pdf"'],
+      "décembre 100%25.pdf",
+    ],
+  ])("decodes long file names with %s", (_name, parameters, fileName) => {
+    const { root } = parseEmlMessage(
+      [
+        "Content-Type: application/pdf",
+        `Content-Disposition: attachment; ${parameters.join("; ")}`,
+        "Content-Transfer-Encoding: base64",
+        "",
+        "JVBERg==",
+      ].join("\n"),
+    );
+
+    expect(root.fileName).toBe(fileName);
+  });
+
   it("derives stable source identity keys from the provided identity", () => {
     const first = parseEmlMessage(SAMPLE_EML, { identityKey: "resource-a" });
     const second = parseEmlMessage(SAMPLE_EML, { identityKey: "resource-a" });
